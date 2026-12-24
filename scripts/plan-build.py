@@ -27,6 +27,17 @@ def output(**values):
             out.write(f"{name}={value}\n")
 
 
+def previous_fingerprint(body):
+    body = body or ""
+    lines = re.findall(r"(?mi)^[^\r\n]*Build inputs\b[^\r\n]*", body)
+    if not lines:
+        return ""
+    values = re.findall(r"Build inputs: `([0-9a-f]{64})`", body)
+    if len(lines) != 1 or len(values) != 1:
+        raise SystemExit("Previous nightly has no unique valid build input fingerprint")
+    return values[0]
+
+
 last = max(nightlies, key=lambda r: (published_at(r), r["id"]), default=None)
 scheduled = os.environ["GITHUB_EVENT_NAME"] == "schedule"
 previous = ""
@@ -36,11 +47,7 @@ if last:
         print(f"Last release: {last['published_at']}. Skipping until {next_build:%Y-%m-%dT%H:%M:%SZ}.")
         output(should_build="false")
         raise SystemExit(0)
-    markers = re.findall(r"(?mi)^[ \t]*(?:[-*+] +)?Build inputs\b[^\r\n]*", last.get("body") or "")
-    if markers:
-        if len(markers) != 1 or not (marker := re.fullmatch(r"- Build inputs: `([0-9a-f]{64})`[ \t]*", markers[0])):
-            raise SystemExit("Previous nightly has no unique valid build input fingerprint")
-        previous = marker[1]
+    previous = previous_fingerprint(last.get("body") or "")
 
 refs = {}
 for name, project, branch in (("fex", "FEX-Emu/FEX", "main"), ("dxvk", "doitsujin/dxvk", "master"),
