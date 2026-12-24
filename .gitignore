@@ -1,0 +1,7 @@
+/dist/
+/build/
+/mesa/
+/manifest/
+/.venv/
+__pycache__/
+*.pyc

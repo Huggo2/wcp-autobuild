@@ -1,0 +1,169 @@
+name: Nightlies
+
+on:
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+    inputs:
+      llvm_mingw:
+        description: LLVM-MinGW release
+        type: choice
+        default: '20261215'
+        options:
+          - '20261215'
+          - '20251104'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightlies-${{ github.repository }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    name: Check upstream and release interval
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      should_build: ${{ steps.plan.outputs.should_build }}
+      fingerprint: ${{ steps.plan.outputs.fingerprint }}
+      previous_release_id: ${{ steps.plan.outputs.previous_release_id }}
+      fex: ${{ steps.plan.outputs.fex }}
+      dxvk: ${{ steps.plan.outputs.dxvk }}
+      vkd3d: ${{ steps.plan.outputs.vkd3d }}
+      day: ${{ steps.plan.outputs.day }}
+      revision: ${{ steps.plan.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Plan build
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LLVM_MINGW_VERSION: ${{ inputs.llvm_mingw || '20261215' }}
+        run: python3 scripts/plan-build.py
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.should_build == 'true'
+    name: Build ${{ matrix.component }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [fex, dxvk, vkd3d]
+    env:
+      COMPONENT: ${{ matrix.component }}
+      FEX_REF: ${{ needs.plan.outputs.fex }}
+      DXVK_REF: ${{ needs.plan.outputs.dxvk }}
+      VKD3D_REF: ${{ needs.plan.outputs.vkd3d }}
+      LLVM_MINGW_VERSION: ${{ inputs.llvm_mingw || '20261215' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install required build tools
+        run: |
+          for tool in curl git python3 xz zstd cmake ninja meson pkg-config glslangValidator; do
+            if ! command -v "$tool" >/dev/null; then
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends curl git python3 xz-utils zstd cmake ninja-build meson pkg-config glslang-tools
+              break
+            fi
+          done
+      - name: Install LLVM-MinGW
+        run: bash scripts/setup-llvm-mingw.sh
+      - name: Build WCP
+        run: |
+          out="$RUNNER_TEMP/out"
+          mkdir "$out"
+          bash "scripts/build-$COMPONENT.sh" "$out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ matrix.component }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
+
+  release:
+    name: Publish nightly
+    needs: [plan, build]
+    if: needs.plan.outputs.should_build == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          path: artifacts
+          digest-mismatch: error
+      - name: Assemble release
+        run: |
+          shopt -s nullglob dotglob
+          dirs=(artifacts/*)
+          (( ${#dirs[@]} == 3 ))
+          mkdir assets
+          notes="$RUNNER_TEMP/notes.md"
+          : > "$notes"
+          for id in fex dxvk vkd3d; do
+            dir="artifacts/$id"
+            [[ -d $dir && ! -L $dir ]]
+            files=("$dir"/*)
+            wcp=("$dir"/*.wcp)
+            (( ${#wcp[@]} == 1 ))
+            for file in "${wcp[0]}" "$dir/$id.md"; do
+              [[ -f $file && -s $file && ! -L $file ]]
+            done
+            name=${wcp[0]##*/}
+            [[ ! -e assets/$name ]]
+            case "$id" in
+              fex)   [[ $name =~ ^FEX-[0-9]+([.][0-9]+)*-(0|[1-9][0-9]*)\.wcp$ ]] ;;
+              dxvk)  [[ $name =~ ^DXVK-v[0-9]+([.][0-9]+)+-(0|[1-9][0-9]*)\.wcp$ ]] ;;
+              vkd3d) [[ $name =~ ^VKD3D-Proton-[0-9]+([.][0-9]+)+-(0|[1-9][0-9]*)\.wcp$ ]] ;;
+              *) exit 1 ;;
+            esac
+            (( ${#files[@]} == 2 ))
+            mv -- "${wcp[0]}" "assets/$name"
+            cat -- "$dir/$id.md" >> "$notes"
+            printf '\n\n' >> "$notes"
+          done
+          (cd assets && sha256sum -- *.wcp) > "$RUNNER_TEMP/checksums"
+      - name: Publish verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_INPUT_FINGERPRINT: ${{ needs.plan.outputs.fingerprint }}
+          PREVIOUS_RELEASE_ID: ${{ needs.plan.outputs.previous_release_id }}
+          RELEASE_DAY: ${{ needs.plan.outputs.day }}
+          RELEASE_REVISION: ${{ needs.plan.outputs.revision }}
+        run: |
+          [[ $BUILD_INPUT_FINGERPRINT =~ ^[0-9a-f]{64}$ && $PREVIOUS_RELEASE_ID =~ ^[0-9]+$ && $RELEASE_DAY =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && $RELEASE_REVISION =~ ^[0-9]+$ ]]
+          verify_assets() {
+            local tag=$1 checksums=$2
+            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets \
+              --jq '.assets[] | [.digest, .name] | @tsv' |
+              LC_ALL=C sort > "$RUNNER_TEMP/uploaded"
+            sed 's/^/sha256:/; s/  /\t/' "$checksums" | LC_ALL=C sort | diff -u - "$RUNNER_TEMP/uploaded"
+          }
+
+          latest_id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[] | @json' |
+            jq -s 'map(select(.draft == false and .prerelease == false and (.tag_name | test("^nightly-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]+$")))) | max_by([.published_at,.id]).id // 0')
+          [[ "$latest_id" == "$PREVIOUS_RELEASE_ID" ]] || { echo 'Release history has changed; re-run all jobs.' >&2; exit 1; }
+          printf '\n- Build inputs: `%s`\n' "$BUILD_INPUT_FINGERPRINT" >> "$RUNNER_TEMP/notes.md"
+          tag="nightly-$RELEASE_DAY-$RELEASE_REVISION"
+          gh release create "$tag" assets/*.wcp --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --draft --title "Nightly $RELEASE_DAY · R$RELEASE_REVISION" \
+            --notes-file "$RUNNER_TEMP/notes.md"
+          verify_assets "$tag" "$RUNNER_TEMP/checksums"
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
