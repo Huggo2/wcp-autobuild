@@ -3,7 +3,7 @@ set -euo pipefail
 [[ $# == 1 ]] || { echo 'usage: build-vkd3d.sh OUT_DIR' >&2; exit 2; }
 ref=${VKD3D_REF:-master}
 [[ $ref == master || $ref =~ ^[0-9a-f]{40}$ ]] || { echo 'VKD3D_REF must be master or a full commit SHA' >&2; exit 2; }
-jobs=${VKD3D_JOBS:-2}
+jobs=${VKD3D_JOBS:-$(nproc)}
 [[ $jobs =~ ^[1-9][0-9]*$ ]] || { echo 'VKD3D_JOBS must be positive' >&2; exit 2; }
 here=$(cd -- "$(dirname -- "$0")" && pwd)
 mkdir -p -- "$1"
@@ -41,7 +41,7 @@ tag=$(git -C "$src" describe --abbrev=0 --tags --match 'v[0-9]*')
 [[ $tag =~ ^v[0-9][A-Za-z0-9._+-]*$ ]] || { echo "Unexpected version tag: $tag" >&2; exit 1; }
 distance=$(git -C "$src" rev-list --count "$tag..HEAD")
 version="${tag#v}-$distance"
-git -C "$src" submodule update --init --recursive --depth 1 --jobs 3
+git -C "$src" submodule update --init --recursive --depth 1 --jobs="$(nproc)"
 SOURCE_DATE_EPOCH=$(git -C "$src" show -s --format=%ct HEAD)
 export SOURCE_DATE_EPOCH
 

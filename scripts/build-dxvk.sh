@@ -31,7 +31,7 @@ SOURCE_DATE_EPOCH=$(git -C source show -s --format=%ct HEAD)
 export SOURCE_DATE_EPOCH
 tag=$(git -C source describe --tags --abbrev=0 --match 'v[0-9]*')
 [[ $tag =~ ^v[0-9]+([.][0-9]+)+$ ]] || { echo "Unexpected DXVK upstream tag: $tag" >&2; exit 1; }
-git -C source submodule update --init --recursive --depth=1 --jobs=4
+git -C source submodule update --init --recursive --depth=1 --jobs="$(nproc)"
 distance=$(git -C source rev-list --count "$tag..HEAD")
 [[ $distance =~ ^[0-9]+$ ]]
 version="$tag-$distance"

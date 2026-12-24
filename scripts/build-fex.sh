@@ -4,7 +4,7 @@ set -euo pipefail
 [[ $# = 1 ]] || { echo "usage: $0 OUT_DIR" >&2; exit 2; }
 ref=${FEX_REF:-main}
 [[ $ref == main || $ref =~ ^[0-9a-f]{40}$ ]] || { echo 'FEX_REF must be main or a full commit SHA' >&2; exit 2; }
-jobs=${FEX_JOBS:-2}
+jobs=${FEX_JOBS:-$(nproc)}
 [[ $jobs =~ ^[1-9][0-9]*$ ]] || { echo 'FEX_JOBS must be a positive integer' >&2; exit 2; }
 scripts=$(cd -- "$(dirname -- "$0")" && pwd)
 mkdir -p -- "$1"
@@ -29,7 +29,7 @@ base=$(git -C "$src" describe --tags --match 'FEX-[0-9]*' --abbrev=0 HEAD)
 distance=$(git -C "$src" rev-list --count "$base..HEAD")
 version="$base-$distance"
 
-git -C "$src" submodule update --init --depth 1 --jobs 3 -- \
+git -C "$src" submodule update --init --depth 1 --jobs="$(nproc)" -- \
     External/rpmalloc External/unordered_dense External/xxhash External/fmt External/range-v3 Source/Common/cpp-optparse
 
 stage=$work/stage
