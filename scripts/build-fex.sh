@@ -29,7 +29,8 @@ base=$(git -C "$src" describe --tags --match 'FEX-[0-9]*' --abbrev=0 HEAD)
 distance=$(git -C "$src" rev-list --count "$base..HEAD")
 version="$base-$distance"
 
-git -C "$src" submodule update --init --depth 1 --jobs="$(nproc)" -- \
+python3 "$scripts/overlays.py" fex "$src" "$commit" "$work/overlays.md"
+git -C "$src" submodule update --checkout --init --depth 1 --jobs="$(nproc)" -- \
     External/rpmalloc External/unordered_dense External/xxhash External/fmt External/range-v3 Source/Common/cpp-optparse
 
 stage=$work/stage
@@ -50,7 +51,8 @@ done
 
 python3 "$scripts/package-wcp.py" fex --stage "$stage" --version-name "$version" \
     --version-code "${GITHUB_RUN_NUMBER:-1}" --out "$out"
-printf '### FEXCore\n- Source: [FEX-Emu/FEX @ `%s`](%s/commit/%s), ref `%s`.\n- Version: `%s` (%s commits after `%s`).\n- Wine modules: ARM64EC + AArch64 WOW64.\n- Clean upstream FEX, no patches.\n' \
+printf '### FEXCore\n- Source: [FEX-Emu/FEX @ `%s`](%s/commit/%s), ref `%s`.\n- Version: `%s` (%s commits after `%s`).\n- Wine modules: ARM64EC + AArch64 WOW64.\n' \
     "${commit:0:7}" "$url" "$commit" "${ref:0:7}" "$version" "$distance" "$base" > "$out/fex.md"
-subject=$(git -C "$src" log -1 --format=%s | python3 -c 'import html,sys; print(html.escape(" ".join(sys.stdin.read().split())[:220]))')
+cat -- "$work/overlays.md" >> "$out/fex.md"
+subject=$(git -C "$src" log -1 --format=%s "$commit" | python3 -c 'import html,sys; print(html.escape(" ".join(sys.stdin.read().split())[:220]))')
 printf -- '- Upstream commit: <code>%s</code>\n' "$subject" >> "$out/fex.md"

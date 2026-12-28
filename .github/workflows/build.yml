@@ -34,6 +34,7 @@ jobs:
     outputs:
       should_build: ${{ steps.plan.outputs.should_build }}
       fingerprint: ${{ steps.plan.outputs.fingerprint }}
+      overlays: ${{ steps.plan.outputs.overlays }}
       previous_release_id: ${{ steps.plan.outputs.previous_release_id }}
       fex: ${{ steps.plan.outputs.fex }}
       dxvk: ${{ steps.plan.outputs.dxvk }}
@@ -63,6 +64,7 @@ jobs:
         component: [fex, dxvk, vkd3d]
     env:
       COMPONENT: ${{ matrix.component }}
+      WCP_OVERLAYS_JSON: ${{ toJSON(fromJSON(needs.plan.outputs.overlays)[matrix.component]) }}
       FEX_REF: ${{ needs.plan.outputs.fex }}
       DXVK_REF: ${{ needs.plan.outputs.dxvk }}
       VKD3D_REF: ${{ needs.plan.outputs.vkd3d }}

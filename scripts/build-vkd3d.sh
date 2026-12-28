@@ -41,9 +41,10 @@ tag=$(git -C "$src" describe --abbrev=0 --tags --match 'v[0-9]*')
 [[ $tag =~ ^v[0-9][A-Za-z0-9._+-]*$ ]] || { echo "Unexpected version tag: $tag" >&2; exit 1; }
 distance=$(git -C "$src" rev-list --count "$tag..HEAD")
 version="${tag#v}-$distance"
-git -C "$src" submodule update --init --recursive --depth 1 --jobs="$(nproc)"
 SOURCE_DATE_EPOCH=$(git -C "$src" show -s --format=%ct HEAD)
 export SOURCE_DATE_EPOCH
+python3 "$here/overlays.py" vkd3d "$src" "$sha" "$work/overlays.md"
+git -C "$src" submodule update --checkout --init --recursive --depth 1 --jobs="$(nproc)"
 
 cross_file() {
     local arch=$1 family=$2 cpu=$3
@@ -80,7 +81,8 @@ for spec in 'arm64ec system32' 'i686 syswow64'; do
 done
 
 python3 "$here/package-wcp.py" vkd3d --stage "$work/stage" --version-name "$version" --out "$out"
-printf '### VKD3D-Proton\n- Source: [HansKristian-Work/vkd3d-proton @ `%s`](%s/commit/%s), ref `%s`.\n- Version: `%s` (%s commits after `%s`).\n- Architectures: ARM64EC `system32`, x86 `syswow64`.\n- Clean upstream VKD3D-Proton, no patches.\n' \
+printf '### VKD3D-Proton\n- Source: [HansKristian-Work/vkd3d-proton @ `%s`](%s/commit/%s), ref `%s`.\n- Version: `%s` (%s commits after `%s`).\n- Architectures: ARM64EC `system32`, x86 `syswow64`.\n' \
     "${sha:0:7}" "$url" "$sha" "${ref:0:7}" "$version" "$distance" "$tag" > "$out/vkd3d.md"
-subject=$(git -C "$src" log -1 --format=%s | python3 -c 'import html,sys; print(html.escape(" ".join(sys.stdin.read().split())[:220]))')
+cat -- "$work/overlays.md" >> "$out/vkd3d.md"
+subject=$(git -C "$src" log -1 --format=%s "$sha" | python3 -c 'import html,sys; print(html.escape(" ".join(sys.stdin.read().split())[:220]))')
 printf -- '- Upstream commit: <code>%s</code>\n' "$subject" >> "$out/vkd3d.md"

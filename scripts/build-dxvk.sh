@@ -31,11 +31,11 @@ SOURCE_DATE_EPOCH=$(git -C source show -s --format=%ct HEAD)
 export SOURCE_DATE_EPOCH
 tag=$(git -C source describe --tags --abbrev=0 --match 'v[0-9]*')
 [[ $tag =~ ^v[0-9]+([.][0-9]+)+$ ]] || { echo "Unexpected DXVK upstream tag: $tag" >&2; exit 1; }
-git -C source submodule update --init --recursive --depth=1 --jobs="$(nproc)"
 distance=$(git -C source rev-list --count "$tag..HEAD")
 [[ $distance =~ ^[0-9]+$ ]]
 version="$tag-$distance"
-[[ -z $(git -C source status --porcelain --untracked-files=no) ]] || { echo "DXVK checkout is not clean" >&2; exit 1; }
+python3 "$helpers/overlays.py" dxvk source "$sha" "$work/overlays.md"
+git -C source submodule update --checkout --init --recursive --depth=1 --jobs="$(nproc)"
 
 build_arch() {
   local prefix=$1 family=$2 cpu=$3 dest=$4
@@ -75,7 +75,7 @@ cat > "$out/dxvk.md" <<EOF
 - Source: [doitsujin/dxvk @ \`${sha:0:7}\`]($upstream/commit/$sha), ref \`${ref:0:7}\`.
 - Version: \`$version\` ($distance commits after \`$tag\`).
 - Architectures: ARM64EC \`system32\`, x86 \`syswow64\`.
-- Clean upstream DXVK, no patches.
 EOF
-title=$(git -C source log -1 --format=%s | tr '\140\r\n' '   ')
+cat -- "$work/overlays.md" >> "$out/dxvk.md"
+title=$(git -C source log -1 --format=%s "$sha" | tr '\140\r\n' '   ')
 printf -- '- Upstream commit: <code>%s</code>\n' "${title% }" >> "$out/dxvk.md"

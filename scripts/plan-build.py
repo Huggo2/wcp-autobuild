@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 import subprocess
 
+from overlays import PROJECTS, resolve
+
 root = Path(__file__).resolve().parent.parent
 repo = os.environ["GITHUB_REPOSITORY"]
 release_rows = subprocess.check_output([
@@ -28,14 +30,14 @@ def output(**values):
 
 
 def previous_fingerprint(body):
-    body = body or ""
-    lines = re.findall(r"(?mi)^[^\r\n]*Build inputs\b[^\r\n]*", body)
-    if not lines:
+    markers = [line for line in (body or "").splitlines()
+               if re.match(r"^(?:<!-- |(?:- )?)Build inputs:", line)]
+    if not markers:
         return ""
-    values = re.findall(r"Build inputs: `([0-9a-f]{64})`", body)
-    if len(lines) != 1 or len(values) != 1:
+    match = re.fullmatch(r"(?:<!-- Build inputs: `([a-f0-9]{64})` -->|(?:- )?Build inputs: `([a-f0-9]{64})`)", markers[0])
+    if len(markers) != 1 or not match:
         raise SystemExit("Previous nightly has no unique valid build input fingerprint")
-    return values[0]
+    return match[1] or match[2]
 
 
 last = max(nightlies, key=lambda r: (published_at(r), r["id"]), default=None)
@@ -50,21 +52,25 @@ if last:
     previous = previous_fingerprint(last.get("body") or "")
 
 refs = {}
-for name, project, branch in (("fex", "FEX-Emu/FEX", "main"), ("dxvk", "doitsujin/dxvk", "master"),
-                              ("vkd3d", "HansKristian-Work/vkd3d-proton", "master")):
+for name, (project, branch) in PROJECTS.items():
     ref = f"refs/heads/{branch}"
     line = subprocess.check_output(["git", "ls-remote", "--exit-code", f"https://github.com/{project}.git", ref], text=True).strip()
     if not (match := re.fullmatch(rf"([0-9a-f]{{40}})\t{re.escape(ref)}", line)):
         raise SystemExit(f"Invalid upstream revision for {name}")
     refs[name] = match[1]
 
+if {p.name for p in (root / "patches").iterdir()} != set(PROJECTS):
+    raise SystemExit("Use patches/fex, patches/dxvk or patches/vkd3d for custom inputs")
+overlays = {name: resolve(name, refs[name]) for name in PROJECTS}
+stack_inputs = {name: {"prs": [{k: v for k, v in pr.items() if k != "title"} for pr in stack["prs"]],
+                       "patches": stack["patches"]} for name, stack in overlays.items()}
 recipe = [root / ".github/workflows/build.yml", *sorted((root / "scripts").glob("*"))]
-inputs = {"refs": refs, "llvm_mingw": os.environ["LLVM_MINGW_VERSION"],
+inputs = {"overlays": stack_inputs, "refs": refs, "llvm_mingw": os.environ["LLVM_MINGW_VERSION"],
           "recipe": [[str(p.relative_to(root)), hashlib.sha256(p.read_bytes()).hexdigest()] for p in recipe if p.is_file()]}
 fingerprint = hashlib.sha256(json.dumps(inputs, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 print(f"Build inputs: {fingerprint}")
 if scheduled and fingerprint == previous:
-    print("Upstream revisions and build recipe are unchanged. Skipping build.")
+    print("Upstream revisions, overlays and build recipe are unchanged. Skipping build.")
     output(should_build="false")
 else:
     day = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
@@ -73,4 +79,4 @@ else:
                  if (m := re.fullmatch(re.escape(prefix) + r"([0-9]+)", r["tag_name"]))]
     revision = max(revisions, default=0) + 1
     output(should_build="true", fingerprint=fingerprint, previous_release_id=last["id"] if last else 0,
-           day=day, revision=revision, **refs)
+           day=day, revision=revision, overlays=json.dumps(overlays, separators=(",", ":")), **refs)
