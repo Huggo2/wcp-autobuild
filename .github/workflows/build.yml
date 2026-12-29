@@ -107,6 +107,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           path: artifacts
@@ -148,6 +151,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BUILD_INPUT_FINGERPRINT: ${{ needs.plan.outputs.fingerprint }}
           PREVIOUS_RELEASE_ID: ${{ needs.plan.outputs.previous_release_id }}
+          WCP_OVERLAYS_JSON: ${{ needs.plan.outputs.overlays }}
           RELEASE_DAY: ${{ needs.plan.outputs.day }}
           RELEASE_REVISION: ${{ needs.plan.outputs.revision }}
         run: |
@@ -163,6 +167,7 @@ jobs:
           latest_id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[] | @json' |
             jq -s 'map(select(.draft == false and .prerelease == false and (.tag_name | test("^nightly-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]+$")))) | max_by([.published_at,.id]).id // 0')
           [[ "$latest_id" == "$PREVIOUS_RELEASE_ID" ]] || { echo 'Release history has changed; re-run all jobs.' >&2; exit 1; }
+          python3 scripts/release-changelog.py "$RUNNER_TEMP/notes.md"
           { printf -- '<!-- Build inputs: `%s` -->\n\n' "$BUILD_INPUT_FINGERPRINT"; cat "$RUNNER_TEMP/notes.md"; } > "$RUNNER_TEMP/notes.new.md"
           mv "$RUNNER_TEMP/notes.new.md" "$RUNNER_TEMP/notes.md"
           tag="nightly-$RELEASE_DAY-$RELEASE_REVISION"
