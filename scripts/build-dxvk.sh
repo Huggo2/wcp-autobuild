@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $# == 1 ]] || { echo "usage: build-dxvk.sh OUTDIR" >&2; exit 2; }
+[[ $# == 1 || $# == 2 ]] || { echo "usage: build-dxvk.sh OUTDIR [arm64ec|x86]" >&2; exit 2; }
+arch=${2:-both}
+[[ $arch == both || $arch == arm64ec || $arch == x86 ]] || { echo "Unknown DXVK architecture: $arch" >&2; exit 2; }
 mkdir -p -- "$1"
 out=$(realpath -- "$1")
 helpers=$(cd -- "$(dirname -- "$0")" && pwd)
@@ -66,10 +68,15 @@ EOF
     llvm-strip --strip-all "stage/$dest/$dll.dll"
   done
 }
-build_arch arm64ec aarch64 aarch64 system32
-build_arch i686 x86 i686 syswow64
+if [[ $arch != x86 ]]; then build_arch arm64ec aarch64 aarch64 system32; fi
+if [[ $arch != arm64ec ]]; then build_arch i686 x86 i686 syswow64; fi
 
-python3 "$helpers/package-wcp.py" dxvk --stage stage --version-name "$version" --out "$out"
+if [[ $arch == both ]]; then
+  python3 "$helpers/package-wcp.py" dxvk --stage stage --version-name "$version" --out "$out"
+else
+  mv -- stage/* "$out/"
+  printf '%s\n%s\n' "$version" "$(git -C source rev-parse 'HEAD^{tree}')" > "$out/build.txt"
+fi
 cat > "$out/dxvk.md" <<EOF
 ### DXVK
 - Source: [doitsujin/dxvk @ \`${sha:0:7}\`]($upstream/commit/$sha), ref \`${ref:0:7}\`.

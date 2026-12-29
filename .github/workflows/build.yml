@@ -55,15 +55,20 @@ jobs:
   build:
     needs: plan
     if: needs.plan.outputs.should_build == 'true'
-    name: Build ${{ matrix.component }}
+    name: Build ${{ matrix.id }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        component: [fex, dxvk, vkd3d]
+        include:
+          - {id: fex, component: fex}
+          - {id: dxvk-arm64ec, component: dxvk, arch: arm64ec}
+          - {id: dxvk-x86, component: dxvk, arch: x86}
+          - {id: vkd3d, component: vkd3d}
     env:
       COMPONENT: ${{ matrix.component }}
+      DXVK_ARCH: ${{ matrix.arch }}
       WCP_OVERLAYS_JSON: ${{ toJSON(fromJSON(needs.plan.outputs.overlays)[matrix.component]) }}
       FEX_REF: ${{ needs.plan.outputs.fex }}
       DXVK_REF: ${{ needs.plan.outputs.dxvk }}
@@ -88,10 +93,14 @@ jobs:
         run: |
           out="$RUNNER_TEMP/out"
           mkdir "$out"
-          bash "scripts/build-$COMPONENT.sh" "$out"
+          if [[ $COMPONENT == dxvk ]]; then
+            bash scripts/build-dxvk.sh "$out" "$DXVK_ARCH"
+          else
+            bash "scripts/build-$COMPONENT.sh" "$out"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: ${{ matrix.component }}
+          name: ${{ matrix.id }}
           path: ${{ runner.temp }}/out/
           if-no-files-found: error
           compression-level: 0
@@ -114,6 +123,32 @@ jobs:
         with:
           path: artifacts
           digest-mismatch: error
+      - name: Package DXVK
+        run: |
+          shopt -s nullglob dotglob
+          for arch in arm64ec x86; do
+            dir="artifacts/dxvk-$arch"
+            dest=system32
+            [[ $arch != x86 ]] || dest=syswow64
+            [[ -d $dir && ! -L $dir && -d $dir/$dest && ! -L $dir/$dest ]]
+            files=("$dir"/*)
+            (( ${#files[@]} == 3 ))
+            for file in build.txt dxvk.md; do
+              [[ -f $dir/$file && -s $dir/$file && ! -L $dir/$file ]]
+            done
+          done
+          ec=artifacts/dxvk-arm64ec
+          x86=artifacts/dxvk-x86
+          cmp "$ec/build.txt" "$x86/build.txt"
+          cmp "$ec/dxvk.md" "$x86/dxvk.md"
+          version=$(head -n 1 "$ec/build.txt")
+          stage=$(mktemp -d "$RUNNER_TEMP/dxvk-stage.XXXXXXXX")
+          mv -- "$ec/system32" "$x86/syswow64" "$stage/"
+          mkdir artifacts/dxvk
+          python3 scripts/package-wcp.py dxvk --stage "$stage" --version-name "$version" --out artifacts/dxvk
+          mv -- "$ec/dxvk.md" artifacts/dxvk/
+          rm -- "$ec/build.txt" "$x86/build.txt" "$x86/dxvk.md"
+          rmdir -- "$ec" "$x86"
       - name: Assemble release
         run: |
           shopt -s nullglob dotglob
