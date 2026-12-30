@@ -58,7 +58,7 @@ cpu_family = '$family'
 cpu = '$cpu'
 endian = 'little'
 EOF
-  meson setup --cross-file "$dest.ini" --buildtype release --wrap-mode nodownload "build-$dest" source
+  meson setup --cross-file "$dest.ini" --buildtype release -Db_ndebug=if-release --wrap-mode nodownload "build-$dest" source
   meson compile -C "build-$dest" -j "${BUILD_JOBS:-$(nproc)}"
   mkdir -p "stage/$dest"
   local dll path
