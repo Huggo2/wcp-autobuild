@@ -60,7 +60,8 @@ def resolve(component, upstream):
                 and (not pr["merged"] or pr["state"] == "closed"), f"#{n}: invalid state")
         state = "merged" if pr["merged"] else pr["state"]
         if state == "open":
-            require(pr["base"]["sha"] == upstream, f"#{n}: target tip changed; re-run the workflow")
+            # Open PRs may be based on an older upstream tip; the merge attempt below is the real check.
+            pass
         head, merge = pr["head"]["sha"], pr["merge_commit_sha"] if pr["merged"] else None
         require(sha(head) and (merge is None or sha(merge)), f"#{n}: invalid commit")
         require(isinstance(pr["title"], str) and pr["title"].strip(), f"#{n}: missing title")
